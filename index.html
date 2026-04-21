@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- SEO Meta Tags -->
+  <title>Simulador 3D del Sistema Solar | Herramienta Educativa de Graficación</title>
+  <meta name="description"
+        content="Simulación interactiva 3D del sistema solar construida con Three.js que demuestra mecánica orbital, transformaciones 3D, mapeo de texturas e iluminación realista con fines educativos." />
+  <meta name="author" content="Graficación por Computadora - Sistema Solar Three.js" />
+  <meta name="keywords" content="sistema solar, Three.js, 3D, WebGL, planetas, mecánica orbital, graficación por computadora" />
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="css/style.css" />
+
+  <!--
+    Import Map: maps bare specifiers to local vendor ESM files.
+    Three.js and OrbitControls are served from js/vendor/ — no CDN required.
+    This means the app works fully offline after initial setup.
+  -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./js/vendor/three.module.min.js",
+      "three/addons/": "./js/vendor/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════
+     LOADING OVERLAY — shown while Three.js initializes
+     ═══════════════════════════════════════════════════════ -->
+<div id="loading-overlay" role="status" aria-label="Cargando simulación del sistema solar">
+  <div class="loading-logo">☀ Sistema Solar 3D</div>
+  <div class="loading-subtitle">Cargando simulación — por favor espere</div>
+  <div class="loading-spinner" aria-hidden="true"></div>
+</div>
+
+<!-- Scene transition fade overlay -->
+<div id="transition-overlay" aria-hidden="true"></div>
+
+<!-- ═══════════════════════════════════════════════════════
+     MAIN APP WRAPPER
+     ═══════════════════════════════════════════════════════ -->
+<div id="app" role="main">
+
+  <!-- Three.js renders into this div -->
+  <div id="canvas-container" aria-label="3D Solar System Canvas"></div>
+
+  <!-- ── TOP NAVIGATION BAR ──────────────────────────── -->
+  <nav id="navbar" role="navigation" aria-label="Navegación principal">
+    <!-- Marca -->
+    <div class="nav-brand">
+      <div class="nav-logo" aria-hidden="true"></div>
+      <h1 class="nav-title">Sistema <span>Solar</span></h1>
+      <span class="nav-badge">Simulador 3D</span>
+    </div>
+
+    <!-- Selector de escena -->
+    <div class="nav-scene-switcher" role="group" aria-label="Selección de escena">
+      <button id="btn-basic"
+              class="btn btn-scene active"
+              title="Modo Básico: 4 planetas con controles simples"
+              aria-pressed="true">
+        🪐 Modo Básico
+      </button>
+      <button id="btn-advanced"
+              class="btn btn-scene"
+              title="Modo Avanzado: Los 8 planetas con controles completos"
+              aria-pressed="false">
+        🌌 Modo Avanzado
+      </button>
+    </div>
+
+    <!-- Controles de reproducción -->
+    <div class="nav-controls">
+      <button id="btn-pause" class="btn btn-control" title="Pausar / Reanudar animación (Espacio)">
+        <span class="btn-icon">⏸</span> Pausar
+      </button>
+    </div>
+  </nav>
+
+  <!-- ── HINT BAR ─────────────────────────────────────── -->
+  <div id="hint-bar" aria-hidden="true">
+    🖱 Arrastra para rotar · Rueda para zoom · Clic en un planeta para más info
+  </div>
+
+  <!-- ── LEFT CONTROLS PANEL ──────────────────────────── -->
+  <aside id="controls-panel" aria-label="Simulation controls">
+
+    <!-- Control de velocidad (ambas escenas) -->
+    <div class="panel-section">
+      <div class="panel-label">⚡ Velocidad Orbital</div>
+      <div class="slider-row">
+        <input type="range"
+               id="speed-slider"
+               min="0.1"
+               max="5"
+               step="0.1"
+               value="1"
+               aria-label="Multiplicador de velocidad orbital"
+               aria-valuemin="0.1"
+               aria-valuemax="5"
+               aria-valuenow="1" />
+        <span id="speed-value" class="slider-value">1.0x</span>
+      </div>
+    </div>
+
+    <!-- Controles avanzados (solo Escena 2) -->
+    <div id="advanced-controls" class="hidden">
+
+      <!-- Toggle de órbitas -->
+      <div class="panel-section">
+        <div class="panel-label">🔵 Anillos de Órbita</div>
+        <div class="toggle-row">
+          <span class="toggle-label">Mostrar órbitas</span>
+          <label class="toggle" aria-label="Alternar visibilidad de órbitas">
+            <input type="checkbox" id="toggle-orbits" checked />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Modo de iluminación -->
+      <div class="panel-section">
+        <div class="panel-label">💡 Modo de Iluminación</div>
+        <select id="lighting-select" aria-label="Seleccionar modo de iluminación">
+          <option value="realistic">🌟 Luz Solar Realista</option>
+          <option value="ambient">☁ Ambiental (Plana)</option>
+        </select>
+      </div>
+
+      <!-- Enfocar planeta -->
+      <div class="panel-section">
+        <div class="panel-label">🎯 Enfocar Cámara</div>
+        <select id="focus-select" aria-label="Enfocar cámara en un planeta">
+          <option value="">Enfocar planeta…</option>
+        </select>
+      </div>
+
+    </div><!-- /advanced-controls -->
+
+  </aside><!-- /controls-panel -->
+
+  <!-- ── PANEL DE INFORMACIÓN (Detalles del planeta) ──────── -->
+  <aside id="info-panel" class="hidden" role="complementary" aria-label="Información del planeta">
+    <div class="info-header">
+      <h2 id="info-planet-name">Nombre del Planeta</h2>
+      <button id="info-panel-close"
+              aria-label="Cerrar panel de información"
+              title="Cerrar (Esc)">✕</button>
+    </div>
+    <div class="info-divider"></div>
+    <div id="info-planet-body">
+      <!-- Rellenado dinámicamente por main.js -->
+    </div>
+  </aside>
+
+  <!-- ── LEYENDA DE PLANETAS (barra inferior) ─────────── -->
+  <div id="planet-legend" role="list" aria-label="Leyenda de planetas">
+    <!-- Rellena dinámicamente por JS -->
+  </div>
+
+</div><!-- /app -->
+
+<!-- ═══════════════════════════════════════════════════════
+     JAVASCRIPT
+     ═══════════════════════════════════════════════════════ -->
+<script>
+  /**
+   * Compatibility shim: Three.js r165 loads OrbitControls into
+   * THREE.OrbitControls when loaded via the non-module CDN script.
+   * Our ES module code uses THREE.OrbitControls — that's correct.
+   *
+   * Note: OrbitControls from CDN attaches to window.THREE automatically.
+   */
+
+  // Mapa de colores por planeta (clave = nombre en español del planets.js)
+  const LEGEND_COLORS = {
+    Sol:      '#FDB813',
+    Mercurio: '#B5B5B5',
+    Venus:    '#E8C47A',
+    Tierra:   '#2E86AB',
+    Marte:    '#C1440E',
+    'Júpiter':'#C88B3A',
+    Saturno:  '#E4D191',
+    Urano:    '#7DE8E8',
+    Neptuno:  '#3F54BA',
+  };
+
+  // Build the planet legend bar
+  const legendContainer = document.getElementById('planet-legend');
+
+  Object.entries(LEGEND_COLORS).forEach(([name, color]) => {
+    const item = document.createElement('div');
+    item.className = 'legend-item';
+    item.setAttribute('role', 'listitem');
+    item.setAttribute('tabindex', '0');
+    item.setAttribute('title', `Clic para aprender sobre ${name}`);
+    item.innerHTML = `
+      <div class="legend-dot" style="background:${color}"></div>
+      <span>${name}</span>
+    `;
+    // Clicking a legend item triggers focus (in scene2) or just opens info
+    item.addEventListener('click', () => {
+      if (window._activeScene && window._currentSceneId === 'advanced') {
+        window._activeScene.focusOnPlanet(name);
+      }
+    });
+    item.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') item.click();
+    });
+    legendContainer.appendChild(item);
+  });
+</script>
+
+<!--
+  Load our ES module application entry point.
+  type="module" enables ES6 import/export syntax.
+  IMPORTANT: This app must be served over HTTP (not file://).
+  Open with VS Code Live Server, or run 'npx serve .'
+-->
+<script type="module" src="js/main.js"></script>
+
+</body>
+</html>
