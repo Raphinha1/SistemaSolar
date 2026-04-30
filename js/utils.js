@@ -214,15 +214,39 @@ export function createPlanet(config, textureLoader) {
       moonMesh.receiveShadow = true;
       moonMesh.position.x = moonConf.orbitRadius;
       moonMesh.userData = { name: moonConf.name, config: moonConf, isMoon: true, parentPlanet: name };
+
+      // Selection halo for moon
+      const moonSelectionGlow = createSelectionGlow(
+        moonConf.radius,
+        '#' + (moonConf.color || 0xcccccc).toString(16).padStart(6, '0')
+      );
+      moonSelectionGlow.visible = false;
+      moonMesh.add(moonSelectionGlow);
+
+      // Invisible collider sphere — 4× the moon radius so it is easy to click
+      const colliderGeom = new THREE.SphereGeometry(moonConf.radius * 4, 8, 8);
+      const colliderMat  = new THREE.MeshBasicMaterial({ visible: false });
+      const moonCollider = new THREE.Mesh(colliderGeom, colliderMat);
+      moonCollider.position.x = moonConf.orbitRadius;
+      moonCollider.userData = { name: moonConf.name, config: moonConf, isMoon: true, parentPlanet: name };
       
       moonPivot.add(moonMesh);
+      moonPivot.add(moonCollider);
       pivot.add(moonPivot);
 
-      moons.push({ pivot: moonPivot, mesh: moonMesh, config: moonConf });
-      
       const mRing = createOrbitRing(moonConf.orbitRadius, 0xaaaaaa);
       mRing.material.opacity = 0.15;
       moonPivot.add(mRing);
+
+      // Moon orbit highlight (bright ring)
+      const moonOrbitHighlight = createOrbitRingHighlight(
+        moonConf.orbitRadius,
+        moonConf.color || 0xcccccc
+      );
+      moonOrbitHighlight.visible = false;
+      moonPivot.add(moonOrbitHighlight);
+
+      moons.push({ pivot: moonPivot, mesh: moonMesh, collider: moonCollider, config: moonConf, selectionGlow: moonSelectionGlow, orbitHighlight: moonOrbitHighlight });
     });
   }
 
@@ -276,6 +300,82 @@ export function createLabel(name) {
 
 export function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+// ─────────────────────────────────────────────
+//  Selection Glow Sprite
+// ─────────────────────────────────────────────
+
+/**
+ * Creates a sprite glow/halo effect for a selected planet.
+ * @param {number} radius - Planet radius, used to scale the glow.
+ * @param {number} [glowColor='#ffffff'] - CSS color string for the glow tint.
+ * @returns {THREE.Sprite}
+ */
+export function createSelectionGlow(radius, glowColor = '#ffffff') {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  // Parse a hex or named CSS color to rgba components
+  const tmp = document.createElement('div');
+  tmp.style.color = glowColor;
+  document.body.appendChild(tmp);
+  const computed = getComputedStyle(tmp).color;
+  document.body.removeChild(tmp);
+  const rgb = computed.match(/\d+/g) || ['255', '255', '255'];
+  const [r, g, b] = rgb.map(Number);
+
+  const gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gradient.addColorStop(0.0,  `rgba(${r},${g},${b},0.0)`);
+  gradient.addColorStop(0.55, `rgba(${r},${g},${b},0.0)`);
+  gradient.addColorStop(0.70, `rgba(${r},${g},${b},0.55)`);
+  gradient.addColorStop(0.85, `rgba(${r},${g},${b},0.25)`);
+  gradient.addColorStop(1.0,  `rgba(${r},${g},${b},0.0)`);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 256, 256);
+
+  const texture  = new THREE.CanvasTexture(canvas);
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  const sprite = new THREE.Sprite(material);
+  const scale  = radius * 3.6;
+  sprite.scale.set(scale, scale, 1);
+  return sprite;
+}
+
+// ─────────────────────────────────────────────
+//  Orbit Ring — Highlighted variant
+// ─────────────────────────────────────────────
+
+/**
+ * Creates a brighter, wider orbit ring used as a selection highlight.
+ * @param {number} radius - Orbit radius.
+ * @param {number} [color=0xffffff] - Ring color.
+ * @returns {THREE.Line}
+ */
+export function createOrbitRingHighlight(radius, color = 0xffffff) {
+  const segments = 256;
+  const points = [];
+  for (let i = 0; i <= segments; i++) {
+    const angle = (i / segments) * Math.PI * 2;
+    points.push(new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius));
+  }
+  const geometry = new THREE.BufferGeometry().setFromPoints(points);
+  const material = new THREE.LineBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0.85,
+    linewidth: 2, // Note: only works on some WebGL implementations
+  });
+  const line = new THREE.Line(geometry, material);
+  line.visible = false; // hidden by default; shown on selection
+  return line;
 }
 
 export function focusCamera(camera, controls, targetPos, distance = 20, duration = 1200) {

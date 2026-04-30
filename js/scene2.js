@@ -4,7 +4,7 @@
 
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { createStarfield, createOrbitRing, createPlanet, createSunGlow, createLabel, easeInOutCubic } from './utils.js';
+import { createStarfield, createOrbitRing, createOrbitRingHighlight, createPlanet, createSunGlow, createLabel, createSelectionGlow, easeInOutCubic } from './utils.js';
 import { ADVANCED_PLANETS, SUN_CONFIG, TEXTURE_PATHS } from './planets.js';
 
 export class Scene2 {
@@ -23,6 +23,9 @@ export class Scene2 {
     this.orbitRings    = [];
     this.showOrbits    = true;
     this.lightingMode  = 'realistic';
+
+    // Selection state
+    this.selectedEntry = null; // { mesh, config, orbitHighlight, selectionGlow, moonOrbitHighlights } | { isSun: true }
 
     this._init();
   }
@@ -112,9 +115,17 @@ export class Scene2 {
     const textureLoader = new THREE.TextureLoader();
 
     ADVANCED_PLANETS.forEach((config, index) => {
+      // Dimmed orbit ring
       const ring = createOrbitRing(config.orbitRadius, config.orbitColor || 0x334455);
       this.scene.add(ring);
       this.orbitRings.push(ring);
+
+      // Bright orbit highlight (hidden by default)
+      const orbitHighlight = createOrbitRingHighlight(
+        config.orbitRadius,
+        config.color || 0xffffff
+      );
+      this.scene.add(orbitHighlight);
 
       const { mesh, pivot, moons } = createPlanet(config, textureLoader);
       pivot.rotation.y = (index / ADVANCED_PLANETS.length) * Math.PI * 2;
@@ -124,7 +135,29 @@ export class Scene2 {
       label.position.set(config.orbitRadius, config.radius + 3, 0);
       pivot.add(label);
 
-      this.planetObjects.push({ mesh, pivot, config, label, moons });
+      // Selection halo (attached to mesh so it follows the planet)
+      const selectionGlow = createSelectionGlow(
+        config.radius,
+        '#' + config.color.toString(16).padStart(6, '0')
+      );
+      selectionGlow.visible = false;
+      mesh.add(selectionGlow);
+
+      // Moon orbit highlights
+      const moonOrbitHighlights = [];
+      if (moons) {
+        moons.forEach(m => {
+          const mHighlight = createOrbitRingHighlight(
+            m.config.orbitRadius,
+            m.config.color || 0xcccccc
+          );
+          mHighlight.visible = false;
+          m.pivot.add(mHighlight);
+          moonOrbitHighlights.push(mHighlight);
+        });
+      }
+
+      this.planetObjects.push({ mesh, pivot, config, label, moons, orbitHighlight, selectionGlow, moonOrbitHighlights });
     });
   }
 
@@ -149,18 +182,51 @@ export class Scene2 {
       this.mouse.y = -((e.clientY - rect.top)  / rect.height) * 2 + 1;
       this.raycaster.setFromCamera(this.mouse, this.camera);
       
-      const clickableMoons = this.planetObjects.flatMap(p => p.moons ? p.moons.map(m => m.mesh) : []);
+      const clickableMoons = this.planetObjects.flatMap(p =>
+        p.moons ? p.moons.flatMap(m => [m.mesh, m.collider].filter(Boolean)) : []
+      );
       const clickable = [this.sunMesh, ...this.planetObjects.map(p => p.mesh), ...clickableMoons];
       
       const hits = this.raycaster.intersectObjects(clickable);
-      if (hits.length > 0) this._selectObject(hits[0].object);
+      if (hits.length > 0) {
+        this._selectObject(hits[0].object);
+      } else {
+        this._clearSelection();
+      }
     });
   }
 
   _selectObject(obj) {
     const name = obj.userData.name;
-    const radius = obj.userData.config.radius || SUN_CONFIG.radius;
+    const radius = obj.userData.config?.radius || SUN_CONFIG.radius;
 
+    // ── Visual selection ──────────────────────────────────────────
+    this._clearSelection();
+
+    if (obj === this.sunMesh) {
+      if (!this._sunSelectionGlow) {
+        this._sunSelectionGlow = createSelectionGlow(SUN_CONFIG.radius, '#FDB813');
+        this.sunMesh.add(this._sunSelectionGlow);
+      }
+      this._sunSelectionGlow.visible = true;
+      this.selectedEntry = { isSun: true };
+    } else if (obj.userData.isMoon) {
+      // Moon click — highlight moon itself
+      const parentName = obj.userData.parentPlanet;
+      const planetEntry = this.planetObjects.find(e => e.config.name === parentName);
+      if (planetEntry && planetEntry.moons) {
+        const moonEntry = planetEntry.moons.find(m => m.mesh === obj || m.collider === obj);
+        if (moonEntry) {
+          this._applySelection(moonEntry, true); // true means it's a moon
+        }
+      }
+    } else {
+      const entry = this.planetObjects.find(e => e.mesh === obj);
+      if (entry) this._applySelection(entry, false);
+    }
+    // ─────────────────────────────────────────────────────────────
+
+    // ── Camera focus (existing behaviour) ────────────────────────
     this.focusedPlanet = obj;
     this.focusTransition = 0;
     this.focusDuration = 1.2;
@@ -176,8 +242,42 @@ export class Scene2 {
     obj.getWorldPosition(this.lastPlanetPos);
 
     if (this.uiCallbacks.onPlanetClick) {
-      this.uiCallbacks.onPlanetClick(name, obj.userData.config);
+      const cfg = obj.userData.isMoon
+        ? { ...obj.userData.config, isMoon: true, parentPlanet: obj.userData.parentPlanet }
+        : obj.userData.config;
+      this.uiCallbacks.onPlanetClick(name, cfg);
     }
+  }
+
+  _applySelection(entry, isMoon) {
+    entry.selectionGlow.visible = true;
+    if (isMoon) {
+      if (entry.orbitHighlight) entry.orbitHighlight.visible = true;
+    } else {
+      entry.orbitHighlight.visible = true;
+      if (entry.moonOrbitHighlights) {
+        entry.moonOrbitHighlights.forEach(h => { h.visible = true; });
+      }
+    }
+    this.selectedEntry = { ...entry, isMoon };
+  }
+
+  _clearSelection() {
+    if (!this.selectedEntry) return;
+    if (this.selectedEntry.isSun) {
+      if (this._sunSelectionGlow) this._sunSelectionGlow.visible = false;
+    } else {
+      this.selectedEntry.selectionGlow.visible = false;
+      if (this.selectedEntry.isMoon) {
+        if (this.selectedEntry.orbitHighlight) this.selectedEntry.orbitHighlight.visible = false;
+      } else {
+        this.selectedEntry.orbitHighlight.visible = false;
+        if (this.selectedEntry.moonOrbitHighlights) {
+          this.selectedEntry.moonOrbitHighlights.forEach(h => { h.visible = false; });
+        }
+      }
+    }
+    this.selectedEntry = null;
   }
 
   _setupResizeHandler() {
@@ -217,6 +317,17 @@ export class Scene2 {
     else if (name === 'Sol') this._selectObject(this.sunMesh);
   }
 
+  /** Focus on a specific moon by name and handle camera tracking. */
+  focusOnMoon(moonName, planetName) {
+    const planetEntry = this.planetObjects.find(e => e.config.name === planetName);
+    if (planetEntry && planetEntry.moons) {
+      const moonEntry = planetEntry.moons.find(m => m.config.name === moonName);
+      if (moonEntry) {
+        this._selectObject(moonEntry.mesh);
+      }
+    }
+  }
+
   start() {
     this.isRunning = true;
     this.clock.start();
@@ -240,10 +351,11 @@ export class Scene2 {
     if (!this.isRunning) return;
     this.animationId = requestAnimationFrame(() => this._animate());
     const delta = this.clock.getDelta();
+    const t = Date.now() * 0.002;
 
     this.sunMesh.rotation.y += 0.0005 * delta * 60;
 
-    this.planetObjects.forEach(({ mesh, pivot, config, label, moons }) => {
+    this.planetObjects.forEach(({ mesh, pivot, config, label, moons, selectionGlow }) => {
       pivot.rotation.y += config.orbitSpeed * 0.004 * delta * 60 * this.speedMultiplier;
       mesh.rotation.y += config.rotationSpeed * 60 * delta;
       
@@ -253,11 +365,25 @@ export class Scene2 {
 
       if (label) label.quaternion.copy(this.camera.quaternion);
 
+      // Pulse the selection glow
+      if (selectionGlow && selectionGlow.visible) {
+        const pulse = 1.0 + 0.18 * Math.sin(t * 2.5);
+        const base = config.radius * 3.6;
+        selectionGlow.scale.set(base * pulse, base * pulse, 1);
+      }
+
       // Animación de lunas
       if (moons) {
         moons.forEach(m => {
           m.pivot.rotation.y += m.config.orbitSpeed * 0.01 * delta * 60 * this.speedMultiplier;
           m.mesh.rotation.y += m.config.rotationSpeed * 60 * delta;
+
+          // Pulse moon selection glow if selected
+          if (m.selectionGlow && m.selectionGlow.visible) {
+            const pulse = 1.0 + 0.18 * Math.sin(t * 2.5);
+            const base = m.config.radius * 3.6;
+            m.selectionGlow.scale.set(base * pulse, base * pulse, 1);
+          }
         });
       }
     });
@@ -286,8 +412,13 @@ export class Scene2 {
       this.lastPlanetPos.copy(currentTargetPos);
     }
 
-    const pulse = 1.0 + 0.04 * Math.sin(Date.now() * 0.0015);
+    const pulse = 1.0 + 0.04 * Math.sin(t);
     this.sunGlow.scale.set(32 * pulse, 32 * pulse, 1);
+    if (this._sunSelectionGlow && this._sunSelectionGlow.visible) {
+      const sp = 1.0 + 0.15 * Math.sin(t * 2.5);
+      const base = SUN_CONFIG.radius * 3.6;
+      this._sunSelectionGlow.scale.set(base * sp, base * sp, 1);
+    }
 
     this.controls.update();
     this.renderer.render(this.scene, this.camera);

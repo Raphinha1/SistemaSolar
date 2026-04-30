@@ -141,11 +141,70 @@ function showInfoPanel(name, config) {
   const description = info.description || config.description || '';
   const funFact = config.funFact || '';
 
+  // Moon buttons section
+  const moonData = config.moonData || (config.isMoon ? null : null);
+  let moonSectionHTML = '';
+  if (config.moonData && config.moonData.length > 0) {
+    const moonBtns = config.moonData.map(moon => `
+      <button class="moon-btn" data-moon-name="${moon.name}" title="Ver info de ${moon.name}">
+        🌙 ${moon.name}
+      </button>
+    `).join('');
+    moonSectionHTML = `
+      <div class="moon-section">
+        <div class="moon-section-label">Lunas</div>
+        <div class="moon-btn-row">${moonBtns}</div>
+      </div>
+    `;
+  }
+
+  // Back button if viewing a moon
+  const backBtn = config.isMoon
+    ? `<button id="moon-back-btn" class="moon-back-btn" title="Volver al planeta">← Volver</button>`
+    : '';
+
   infoPlanetBody.innerHTML = `
+    ${backBtn}
     ${rows.join('')}
     ${description ? `<p class="info-description">${description}</p>` : ''}
     ${funFact ? `<p class="info-funfact">💡 ${funFact}</p>` : ''}
+    ${moonSectionHTML}
   `;
+
+  // Wire moon buttons
+  infoPlanetBody.querySelectorAll('.moon-btn').forEach(btn => {
+    const moonName = btn.dataset.moonName;
+    btn.addEventListener('click', () => {
+      const moon = config.moonData.find(m => m.name === moonName);
+      if (moon) {
+        // Find parent name (it's the current planet's name)
+        const parentPlanetName = name; 
+        
+        // Sincronizar selección en la escena 3D
+        if (window._activeScene && window._activeScene.focusOnMoon) {
+           window._activeScene.focusOnMoon(moonName, parentPlanetName);
+        } else if (window._activeScene && window._activeScene.focusOnPlanet) {
+           // Fallback to searching for it as if it were a planet if focusOnMoon not yet impl
+           window._activeScene.focusOnPlanet(moonName); 
+        }
+
+        showInfoPanel(moonName, { ...moon, isMoon: true, parentPlanet: parentPlanetName });
+      }
+    });
+  });
+
+  // Wire back button
+  const backEl = infoPlanetBody.querySelector('#moon-back-btn');
+  if (backEl) {
+    backEl.addEventListener('click', () => {
+      if (window._activeScene) {
+        const parentName = config.parentPlanet;
+        if (parentName && window._activeScene.focusOnPlanet) {
+          window._activeScene.focusOnPlanet(parentName);
+        }
+      }
+    });
+  }
 
   infoPanel.classList.remove('hidden');
 }
